@@ -42,11 +42,9 @@ Preparing for high-stakes software engineering interviews requires multidimensio
 - Posture detection providing real-time slouching and alignment alerts.
 - Privacy-first design: All video processing occurs strictly on-device in browser memory; video feeds are never recorded or transmitted.
 
-### Hybrid AI Model Architecture
-- Local offline mode powered by Ollama, defaulting to `gemma3:4b` for private, zero-latency inference.
+### Cloud AI Model Architecture
 - Cloud model integrations supporting Google Gemini (Gemini 1.5 Flash, Gemini 1.5 Pro, Gemini 2.0) and Groq (Llama 3.3 70B).
-- Automatic local fallback: Automatically routes requests to local Ollama if cloud network connections fail.
-- Connection diagnostics and local model discovery directly within application settings.
+- Dynamic model discovery and connection diagnostics directly within application settings.
 
 ### Personalized Candidate Profile
 - Profile configuration covering target roles, companies, seniority levels, education, professional experience, and technical skill sets.
@@ -70,7 +68,6 @@ Preparing for high-stakes software engineering interviews requires multidimensio
 - Code Editor: Monaco Editor (`@monaco-editor/react`)
 - State Management: Zustand 5
 - Authentication & Database: Firebase Authentication, Cloud Firestore
-- Local AI Runtime: Ollama (`gemma3:4b`)
 - Cloud AI APIs: Google Gemini API, Groq Cloud API
 - Icons: Lucide React
 
@@ -81,7 +78,6 @@ Preparing for high-stakes software engineering interviews requires multidimensio
 - Node.js: Version 18.0 or higher (Node.js 20+ LTS recommended)
 - Package Manager: npm (bundled with Node.js)
 - Rust Toolchain: Rust 1.80 or higher with `cargo` (required only for building native desktop executables via Tauri)
-- Ollama (Optional): Required for local, offline AI model execution (install from https://ollama.com)
 
 ---
 
@@ -120,21 +116,6 @@ Open http://localhost:5173 in your browser.
 ```bash
 npm run tauri dev
 ```
-
----
-
-## Local AI Setup (Ollama)
-
-To use Prepmate AI completely offline without third-party API keys:
-
-1. Install Ollama from https://ollama.com and start the service.
-2. Pull the default recommended model:
-   ```bash
-   ollama pull gemma3:4b
-   ```
-3. In Prepmate AI, open Settings > Preferences & Models.
-4. Set the active provider to Ollama.
-5. Verify the host URL (`http://localhost:11434`) and click Test Ollama Connection.
 
 ---
 

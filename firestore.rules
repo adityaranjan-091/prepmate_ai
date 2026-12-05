@@ -1,8 +1,88 @@
 rules_version = '2';
+
+// =============================================================================
+// Assumed Data Model
+// =============================================================================
+//
+// Collection: candidate_profiles
+// Document ID: {userId} (must match request.auth.uid)
+// Fields:
+//   - userId: string (required, must equal userId)
+//   - fullName: string (required, 0..150 chars)
+//   - headline: string (required, 0..250 chars)
+//   - bio: string (required, 0..5000 chars)
+//   - location: string (required, 0..150 chars)
+//   - targetRole: string (required, 0..150 chars)
+//   - targetCompany: string (required, 0..150 chars)
+//   - targetLevel: string (required, 'entry' | 'mid' | 'senior' | 'staff_principal')
+//   - githubUrl: string (required, 0..500 chars)
+//   - linkedinUrl: string (required, 0..500 chars)
+//   - portfolioUrl: string (required, 0..500 chars)
+//   - education: list (required, max 30 items)
+//   - experience: list (required, max 30 items)
+//   - skills: map (required, keys: languages, frameworks, coreCS, databasesAndTools; each list max 100 items)
+//   - updatedAt: number (required, >= 0)
+//   - lastSyncedAt: timestamp (required)
+//
+// Collection: users
+// Document ID: {userId} (must match request.auth.uid)
+// Fields:
+//   - uid: string (required, immutable on update, must equal userId)
+//   - createdAt: timestamp (required, immutable on update)
+//   - updatedAt: timestamp (required)
+//
+// Subcollection: users/{userId}/interview_sessions
+// Document ID: {sessionId}
+// Fields:
+//   - id: string (required, immutable on update, must equal sessionId, 1..128 chars)
+//   - uid: string (required, immutable on update, must equal userId)
+//   - config: map (required, max 20 keys)
+//   - status: string (required, 'configuring' | 'in_progress' | 'paused' | 'completed')
+//   - startTime: number (required, >= 0)
+//   - endTime: number (optional, >= 0)
+//   - messages: list (required, max 500 items)
+//   - scorecard: map (optional, max 20 keys)
+//   - codeSnippet: string (optional, 0..50000 chars)
+//   - language: string (optional, 0..50 chars)
+//   - savedAt: timestamp (required)
+//
+// Subcollection: users/{userId}/mcq_progress
+// Document ID: 'stats' only
+// Fields:
+//   - answers: map (required, max 2000 entries)
+//   - bookmarks: list (required, max 2000 items)
+//   - subjectScores: map (required, max 50 entries)
+//   - totalAttempted: number (required, >= 0)
+//   - totalCorrect: number (required, >= 0 and <= totalAttempted)
+//   - updatedAt: timestamp (required)
+//
+// Subcollection: users/{userId}/settings
+// Document ID: 'app' only (API keys are explicitly forbidden from Firestore)
+// Fields:
+//   - activeProvider: string (optional, 'gemini' | 'groq')
+//   - geminiModel: string (optional, 0..100 chars)
+//   - groqModel: string (optional, 0..100 chars)
+//   - ttsVoiceName: string (optional, 0..200 chars)
+//   - ttsRate: number (optional, 0.5..2.5)
+//   - ttsPitch: number (optional, 0.5..2.5)
+//   - autoSpeakResponse: bool (optional)
+//   - handsFreeContinuousMode: bool (optional)
+//   - webcamDeviceId: string (optional, 0..256 chars)
+//   - showTelemetryOverlay: bool (optional)
+//   - eyeContactThreshold: number (optional, 0..100)
+//   - postureAlertSound: bool (optional)
+//   - interviewerPersonality: string (optional, 'friendly' | 'balanced' | 'rigorous_faang' | 'stress_test')
+//   - updatedAt: timestamp (required)
+//
+// =============================================================================
+
 service cloud.firestore {
   match /databases/{database}/documents {
 
-    // Helper functions
+    // =========================================================================
+    // Helper Functions
+    // =========================================================================
+
     function isAuthenticated() {
       return request.auth != null;
     }
@@ -11,51 +91,216 @@ service cloud.firestore {
       return isAuthenticated() && request.auth.uid == userId;
     }
 
+    function hasRequiredFields(fields) {
+      return request.resource.data.keys().hasAll(fields);
+    }
+
+    function hasOnlyAllowedFields(fields) {
+      return request.resource.data.keys().hasOnly(fields);
+    }
+
+    function isValidString(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    function isValidOptionalString(data, field, minLen, maxLen) {
+      return !(field in data) || isValidString(data[field], minLen, maxLen);
+    }
+
+    function isValidOptionalNumber(data, field, minVal, maxVal) {
+      return !(field in data)
+        || (data[field] is number && data[field] >= minVal && data[field] <= maxVal);
+    }
+
+    function isValidOptionalBool(data, field) {
+      return !(field in data) || data[field] is bool;
+    }
+
+    function isValidList(val, maxSize) {
+      return val is list && val.size() <= maxSize;
+    }
+
+    // =========================================================================
+    // Domain Validators
+    // =========================================================================
+
+    function isValidCandidateProfile(data, userId) {
+      let allowedKeys = [
+        'userId', 'fullName', 'headline', 'bio', 'location',
+        'targetRole', 'targetCompany', 'targetLevel',
+        'githubUrl', 'linkedinUrl', 'portfolioUrl',
+        'education', 'experience', 'skills',
+        'updatedAt', 'lastSyncedAt'
+      ];
+      let skillKeys = ['languages', 'frameworks', 'coreCS', 'databasesAndTools'];
+
+      return hasRequiredFields(allowedKeys)
+        && hasOnlyAllowedFields(allowedKeys)
+        && data.userId is string
+        && data.userId == userId
+        && isValidString(data.fullName, 0, 150)
+        && isValidString(data.headline, 0, 250)
+        && isValidString(data.bio, 0, 5000)
+        && isValidString(data.location, 0, 150)
+        && isValidString(data.targetRole, 0, 150)
+        && isValidString(data.targetCompany, 0, 150)
+        && data.targetLevel in ['entry', 'mid', 'senior', 'staff_principal']
+        && isValidString(data.githubUrl, 0, 500)
+        && isValidString(data.linkedinUrl, 0, 500)
+        && isValidString(data.portfolioUrl, 0, 500)
+        && isValidList(data.education, 30)
+        && isValidList(data.experience, 30)
+        && data.skills is map
+        && data.skills.keys().hasAll(skillKeys)
+        && data.skills.keys().hasOnly(skillKeys)
+        && isValidList(data.skills.languages, 100)
+        && isValidList(data.skills.frameworks, 100)
+        && isValidList(data.skills.coreCS, 100)
+        && isValidList(data.skills.databasesAndTools, 100)
+        && data.updatedAt is number
+        && data.updatedAt >= 0
+        && data.lastSyncedAt is timestamp;
+    }
+
+    function isValidUserDoc(data, userId) {
+      let allowedKeys = ['uid', 'createdAt', 'updatedAt'];
+      return hasRequiredFields(allowedKeys)
+        && hasOnlyAllowedFields(allowedKeys)
+        && data.uid is string
+        && data.uid == userId
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidInterviewSession(data, userId, sessionId) {
+      let requiredKeys = ['id', 'uid', 'config', 'status', 'startTime', 'messages', 'savedAt'];
+      let allowedKeys = [
+        'id', 'uid', 'config', 'status', 'startTime', 'endTime',
+        'messages', 'scorecard', 'codeSnippet', 'language', 'savedAt'
+      ];
+      return hasRequiredFields(requiredKeys)
+        && hasOnlyAllowedFields(allowedKeys)
+        && data.uid is string
+        && data.uid == userId
+        && isValidString(data.id, 1, 128)
+        && data.id == sessionId
+        && data.config is map
+        && data.config.size() <= 20
+        && data.status in ['configuring', 'in_progress', 'paused', 'completed']
+        && data.startTime is number
+        && data.startTime >= 0
+        && isValidOptionalNumber(data, 'endTime', 0, 9999999999999)
+        && isValidList(data.messages, 500)
+        && (!('scorecard' in data) || (data.scorecard is map && data.scorecard.size() <= 20))
+        && isValidOptionalString(data, 'codeSnippet', 0, 50000)
+        && isValidOptionalString(data, 'language', 0, 50)
+        && data.savedAt is timestamp;
+    }
+
+    function isValidMCQProgress(data) {
+      let allowedKeys = [
+        'answers', 'bookmarks', 'subjectScores',
+        'totalAttempted', 'totalCorrect', 'updatedAt'
+      ];
+      return hasRequiredFields(allowedKeys)
+        && hasOnlyAllowedFields(allowedKeys)
+        && data.answers is map
+        && data.answers.size() <= 2000
+        && isValidList(data.bookmarks, 2000)
+        && data.subjectScores is map
+        && data.subjectScores.size() <= 50
+        && data.totalAttempted is number
+        && data.totalAttempted >= 0
+        && data.totalCorrect is number
+        && data.totalCorrect >= 0
+        && data.totalCorrect <= data.totalAttempted
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAppSettings(data) {
+      let allowedKeys = [
+        'activeProvider', 'geminiModel', 'groqModel',
+        'ttsVoiceName', 'ttsRate', 'ttsPitch',
+        'autoSpeakResponse', 'handsFreeContinuousMode',
+        'webcamDeviceId', 'showTelemetryOverlay',
+        'eyeContactThreshold', 'postureAlertSound',
+        'interviewerPersonality', 'updatedAt'
+      ];
+      return !data.keys().hasAny([
+          'geminiApiKey', 'groqApiKey',
+          'ollamaBaseUrl', 'ollamaModel', 'enableLocalFallback'
+        ])
+        && hasRequiredFields(['updatedAt'])
+        && hasOnlyAllowedFields(allowedKeys)
+        && (!('activeProvider' in data) || data.activeProvider in ['gemini', 'groq'])
+        && isValidOptionalString(data, 'geminiModel', 0, 100)
+        && isValidOptionalString(data, 'groqModel', 0, 100)
+        && isValidOptionalString(data, 'ttsVoiceName', 0, 200)
+        && isValidOptionalNumber(data, 'ttsRate', 0.5, 2.5)
+        && isValidOptionalNumber(data, 'ttsPitch', 0.5, 2.5)
+        && isValidOptionalBool(data, 'autoSpeakResponse')
+        && isValidOptionalBool(data, 'handsFreeContinuousMode')
+        && isValidOptionalString(data, 'webcamDeviceId', 0, 256)
+        && isValidOptionalBool(data, 'showTelemetryOverlay')
+        && isValidOptionalNumber(data, 'eyeContactThreshold', 0, 100)
+        && isValidOptionalBool(data, 'postureAlertSound')
+        && (!('interviewerPersonality' in data)
+          || data.interviewerPersonality in ['friendly', 'balanced', 'rigorous_faang', 'stress_test'])
+        && data.updatedAt is timestamp;
+    }
+
     // ─── Candidate Profiles ──────────────────────────────────────────────────
     // /candidate_profiles/{userId}
-    // Users can read and write only their own candidate profile
     match /candidate_profiles/{userId} {
-      allow read, write: if isOwner(userId);
+      allow read: if isOwner(userId);
+      allow create: if isOwner(userId)
+        && isValidCandidateProfile(request.resource.data, userId);
+      allow update: if isOwner(userId)
+        && isValidCandidateProfile(request.resource.data, userId)
+        && (!('userId' in resource.data) || request.resource.data.userId == resource.data.userId);
+      allow delete: if isOwner(userId);
     }
 
     // ─── User-Specific Data Tree ─────────────────────────────────────────────
     // /users/{userId}
     match /users/{userId} {
-      // Allow users to read and update their user root document
-      allow read, write: if isOwner(userId);
+      allow read: if isOwner(userId);
+      allow create: if isOwner(userId)
+        && isValidUserDoc(request.resource.data, userId);
+      allow update: if isOwner(userId)
+        && isValidUserDoc(request.resource.data, userId)
+        && request.resource.data.uid == resource.data.uid
+        && request.resource.data.createdAt == resource.data.createdAt;
+      allow delete: if isOwner(userId);
 
       // Interview Sessions & Scorecards: /users/{userId}/interview_sessions/{sessionId}
       match /interview_sessions/{sessionId} {
-        allow read, write, delete: if isOwner(userId);
+        allow read: if isOwner(userId);
+        allow create: if isOwner(userId)
+          && isValidInterviewSession(request.resource.data, userId, sessionId);
+        allow update: if isOwner(userId)
+          && isValidInterviewSession(request.resource.data, userId, sessionId)
+          && (!('uid' in resource.data) || request.resource.data.uid == resource.data.uid)
+          && (!('id' in resource.data) || request.resource.data.id == resource.data.id);
+        allow delete: if isOwner(userId);
       }
 
       // MCQ / OA Practice Progress: /users/{userId}/mcq_progress/{docId}
       match /mcq_progress/{docId} {
-        allow read, write: if isOwner(userId);
+        allow read: if isOwner(userId) && docId == 'stats';
+        allow create, update: if isOwner(userId)
+          && docId == 'stats'
+          && isValidMCQProgress(request.resource.data);
+        allow delete: if isOwner(userId) && docId == 'stats';
       }
 
       // User Preferences & Settings: /users/{userId}/settings/{docId}
       match /settings/{docId} {
-        allow read, write: if isOwner(userId);
-      }
-    }
-
-    // ─── Live Interview Meeting Rooms ───────────────────────────────────────
-    match /meetingRooms/{roomId} {
-      allow create, read, update: if isAuthenticated();
-
-      match /participants/{participantId} {
-        allow read: if isAuthenticated();
-        allow create, update, delete: if isOwner(participantId);
-      }
-
-      match /signals/{signalId} {
-        allow read: if isAuthenticated();
-        allow create: if isAuthenticated()
-          && request.resource.data.from == request.auth.uid;
-        allow update, delete: if isAuthenticated()
-          && (resource.data.from == request.auth.uid
-            || resource.data.to == request.auth.uid);
+        allow read: if isOwner(userId) && docId == 'app';
+        allow create, update: if isOwner(userId)
+          && docId == 'app'
+          && isValidAppSettings(request.resource.data);
+        allow delete: if isOwner(userId) && docId == 'app';
       }
     }
 
